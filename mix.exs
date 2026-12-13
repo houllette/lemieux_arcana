@@ -12,7 +12,8 @@ defmodule LemieuxArcana.MixProject do
         licenses: ["Apache-2.0"],
         links: %{"GitHub" => "https://github.com/houllette/lemieux_arcana"}
       ],
-      elixirc_paths: if(Mix.env() == :test, do: ["lib", "test/support"], else: ["lib"]),
+      elixirc_paths:
+        if(Mix.env() == :test, do: ["lib", "test/support", "client/lib"], else: ["lib"]),
       deps: [
         {:lemieux, github: "houllette/lemieux", ref: "8ec304f9fb77a15f38196ccab044768e859d05d2"},
         {:arcana, "~> 4.0.3"},

@@ -10,3 +10,7 @@
 erl_crash.dump
 .env*
 .DS_Store
+/client/_build/
+/client/deps/
+/client/tmp/
+/client/lmx/

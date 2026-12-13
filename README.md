@@ -11,7 +11,10 @@ that the agent can use to fetch the passage again.
 - **Using [Lemieux 1.4.0 from Hex](https://hex.pm/packages/lemieux/1.4.0)?**
   [Pass the server to your application](#use-the-released-lemieux-140-library).
   No dependency changes are needed in the client.
-- **Want in-process or automatic retrieval?** [Mount the extension](#embed-in-an-elixir-application)
+- **Want automatic lookup in a package-aware lmx?** [Install the small client](client/README.md)
+  and grant it access to your personal server. Your terminal app stays free
+  of database drivers.
+- **Embedding Lemieux?** [Mount the extension](#embed-in-an-elixir-application)
   in a harness built with the newer knowledge API.
 - **Remembering a user preference?** Use Lemieux's built-in agent memory.
   A handbook passage is reference material. It never becomes a standing
@@ -20,8 +23,8 @@ that the agent can use to fetch the passage again.
 This extension is a source preview. Its server and in-process adapter use
 the [merged Lemieux commit](https://github.com/houllette/lemieux/commit/8ec304f9fb77a15f38196ccab044768e859d05d2)
 that supplies `Lemieux.Extensions.Knowledge`. The released 1.4.0 clients
-use their built-in MCP support to call that server. Only the in-process
-adapter can add cited passages automatically before model dispatch.
+use their built-in MCP support to call that server. The automatic client
+and the in-process adapter need the newer knowledge API.
 
 ## Try it with lmx
 

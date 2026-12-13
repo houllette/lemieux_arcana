@@ -53,6 +53,17 @@ jobs:
           mix deps.unlock --check-unused
           mix hex.audit
           mix compile --warnings-as-errors
+      - name: Test and package the automatic client
+        working-directory: client
+        run: |
+          mix deps.get --check-locked
+          mix deps.unlock --check-unused
+          mix hex.audit
+          mix format --check-formatted
+          mix compile --warnings-as-errors
+          mix test --warnings-as-errors
+          MIX_ENV=prod mix bundle
+          MIX_ENV=prod mix hex.build
       - name: Exercise the extension and both clients against the packaged server
         run: |
           test -x "$LEMIEUX_ARCANA_EXECUTABLE"
