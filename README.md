@@ -6,17 +6,22 @@ PostgreSQL with pgvector. Lemieux runs the agent and chooses when to consult
 the collection. Each result includes a document ID, a location and a revision
 that the agent can use to fetch the passage again.
 
-- **Using lmx?** [Run the stdio server](#try-it-with-lmx) in a separate process.
-  The existing terminal app needs no extra database libraries.
-- **Embedding Lemieux?** [Mount the extension](#embed-in-an-elixir-application)
-  in your harness. You can also add evidence to a request without a model tool call.
+- **Using [lmx 1.4.0](https://github.com/houllette/lemieux/releases/tag/v1.4.0)?**
+  [Run the stdio server](#try-it-with-lmx) with your existing terminal app.
+- **Using [Lemieux 1.4.0 from Hex](https://hex.pm/packages/lemieux/1.4.0)?**
+  [Pass the server to your application](#use-the-released-lemieux-140-library).
+  No dependency changes are needed in the client.
+- **Want in-process or automatic retrieval?** [Mount the extension](#embed-in-an-elixir-application)
+  in a harness built with the newer knowledge API.
 - **Remembering a user preference?** Use Lemieux's built-in agent memory.
   A handbook passage is reference material. It never becomes a standing
   decision automatically.
 
-This is a source preview. The Mix project pins the commit from
-[Lemieux PR #273](https://github.com/houllette/lemieux/pull/273) that supplies
-`Lemieux.Extensions.Knowledge`. There is no Hex release yet.
+This extension is a source preview. Its server and in-process adapter use
+the commit from [Lemieux PR #273](https://github.com/houllette/lemieux/pull/273)
+that supplies `Lemieux.Extensions.Knowledge`. The released 1.4.0 clients
+use their built-in MCP support to call that server. Only the in-process
+adapter can add cited passages automatically before model dispatch.
 
 ## Try it with lmx
 
@@ -113,6 +118,12 @@ its source and tell me how many attempts are allowed. If the passage doesn't
 specify an answer, say so.* Your configured answering model will see the
 tool results. Its normal usage charges and provider policies apply.
 
+To combine local decisions with a handbook in 1.4.0, pass
+`--agent-memory project --memory-access read-only --require-recall-key delivery.policy`
+alongside `--mcp-config`. Use an existing approved key from
+`lmx agent-memory list`. A missing required decision blocks the request.
+Fetching a passage leaves that project decision unchanged.
+
 The server offers only `knowledge_search` and `knowledge_fetch`. In a
 headless run, grant just `mcp__handbook__knowledge_search` and
 `mcp__handbook__knowledge_fetch` using a trusted personal permissions file.
@@ -136,7 +147,54 @@ models of the same width. Keep model revisions stable. The dimension check
 can only detect a width mismatch. Stop the disposable demo with
 `docker stop arcana-demo` and `unset HANDBOOK_SECRET` when finished.
 
+## Use the released Lemieux 1.4.0 library
+
+Keep `{:lemieux, "~> 1.4.0"}` in the consuming application. Build the server
+separately using the [setup above](#try-it-with-lmx). Pass this map in
+`mcp_servers: [server]` to `Lemieux.run/2` or `Lemieux.Harness.new/1`.
+Use an absolute executable path and a trusted collection name. The literal
+environment reference keeps the reader URL out of the transcript.
+
+```elixir
+server = %{
+  "name" => "handbook",
+  "transport" => "stdio",
+  "command" => System.fetch_env!("HANDBOOK_BIN"),
+  "args" => ["serve"],
+  "env" => %{
+    "LEMIEUX_ARCANA_DATABASE_URL" => "${HANDBOOK_SECRET}",
+    "LEMIEUX_ARCANA_COLLECTION" => "handbook",
+    "LEMIEUX_ARCANA_MODE" => "keyword"
+  }
+}
+```
+
+The agent sees `handbook__knowledge_search` and `handbook__knowledge_fetch`.
+The host still owns permissions, model choice and storage. A tool result
+becomes part of the transcript. The host can keep its existing
+`Lemieux.Extensions.AgentMemory` grant alongside these tools.
+
+The [standalone example](examples/lemieux_1_4/handbook.exs) pins exactly
+1.4.0 from Hex. With `HANDBOOK_BIN` and `HANDBOOK_SECRET` from the demo,
+try it against the running database. Only the server uses Arcana and
+PostgreSQL. The scripted provider searches, fetches the first match by
+key and revision, and prints the actual passage or `null` on a miss.
+No answering model is called.
+
+```sh
+(
+  cd examples/lemieux_1_4
+  mix deps.get --check-locked
+  mix compile
+  mix run handbook.exs "retry backoff"
+)
+```
+
 ## Embed in an Elixir application
+
+For the in-process path, use the revision of Lemieux from PR #273.
+A 1.4.0 Hex override lacks the required API. Use the
+[stdio client](#use-the-released-lemieux-140-library) to stay on 1.4.0.
 
 Add the Git dependency to your application's `mix.exs`. For reproducible
 builds commit your lockfile. If you already depend directly on Lemieux,
@@ -304,6 +362,12 @@ scripted Lemieux session. They need neither a hosted model nor a local model.
 export LEMIEUX_ARCANA_TEST_URL=postgres://USER:PASSWORD@127.0.0.1:5432/lemieux_arcana_test
 MIX_ENV=prod mix release --overwrite
 export LEMIEUX_ARCANA_EXECUTABLE="$PWD/_build/prod/rel/lemieux_arcana/bin/lemieux-arcana"
+(
+  cd examples/lemieux_1_4
+  export MIX_ENV=test
+  mix deps.get --check-locked
+  mix compile --warnings-as-errors
+)
 mix test --warnings-as-errors
 ```
 

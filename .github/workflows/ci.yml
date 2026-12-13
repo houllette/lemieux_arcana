@@ -46,7 +46,14 @@ jobs:
       - run: mix compile --warnings-as-errors
       - name: Build the standalone MCP server
         run: MIX_ENV=prod mix release --overwrite
-      - name: Exercise both the library and the packaged server
+      - name: Compile the independent Lemieux 1.4.0 client from Hex
+        working-directory: examples/lemieux_1_4
+        run: |
+          mix deps.get --check-locked
+          mix deps.unlock --check-unused
+          mix hex.audit
+          mix compile --warnings-as-errors
+      - name: Exercise the extension and both clients against the packaged server
         run: |
           test -x "$LEMIEUX_ARCANA_EXECUTABLE"
           mix test --warnings-as-errors

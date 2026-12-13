@@ -1,5 +1,7 @@
 /_build/
 /deps/
+/examples/lemieux_1_4/_build/
+/examples/lemieux_1_4/deps/
 /doc/
 /cover/
 /tmp/

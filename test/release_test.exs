@@ -66,7 +66,8 @@ defmodule LemieuxArcana.ReleaseTest do
 
   @tag capture_log: true
   @tag timeout: :timer.minutes(2)
-  test "stock Lemieux launches the release and consumes a scoped search and exact fetch", c do
+  test "the development client launches the release and consumes a scoped search and exact fetch",
+       c do
     start_supervised!({Lemieux.Supervisor, name: __MODULE__})
     id = Ecto.UUID.generate()
 
@@ -144,6 +145,54 @@ defmodule LemieuxArcana.ReleaseTest do
 
     secret = System.fetch_env!("LEMIEUX_ARCANA_TEST_URL")
     refute Enum.any?(result.entries, &String.contains?(Lemieux.Entry.encode!(&1), secret))
+  end
+
+  @tag timeout: :timer.minutes(2)
+  test "a clean Hex 1.4.0 application gets a pinned passage without linking Arcana" do
+    id = Ecto.UUID.generate()
+    text = String.duplicate("Review the queue. ", 20) <> "Allow seven attempts."
+
+    for {collection, body} <- [{id, text}, {"other-" <> id, "Queue private."}] do
+      assert {:ok, _} =
+               Arcana.ingest(body,
+                 repo: TestRepo,
+                 collection: collection,
+                 source_id: "playbook",
+                 graph: false
+               )
+    end
+
+    client = Path.expand("../examples/lemieux_1_4", __DIR__)
+    secret = System.fetch_env!("LEMIEUX_ARCANA_TEST_URL")
+
+    env = [
+      {"MIX_ENV", "test"},
+      {"HANDBOOK_BIN", Path.expand(System.fetch_env!("LEMIEUX_ARCANA_EXECUTABLE"))},
+      {"HANDBOOK_SECRET", secret},
+      {"HANDBOOK_COLLECTION", id}
+    ]
+
+    run = fn query ->
+      {output, 0} =
+        System.cmd("mix", ["run", "--no-compile", "handbook.exs", query], cd: client, env: env)
+
+      refute String.contains?(output, secret)
+      refute String.contains?(output, "private")
+      JSON.decode!(output)
+    end
+
+    assert %{
+             "lemieux" => "1.4.0",
+             "passage" => %{
+               "locator" => "playbook · chunk 1",
+               "excerpt" => ^text,
+               "revision" => revision
+             }
+           } = run.("queue")
+
+    assert revision =~ ~r/\A[a-f0-9]{64}\z/
+
+    assert %{"lemieux" => "1.4.0", "passage" => nil} = run.("zoology")
   end
 
   # The two separate release processes must agree on the dimensions and
