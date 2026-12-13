@@ -214,6 +214,34 @@ Retries check the original citations again. Deleted, replaced, unauthorized,
 late or oversized evidence is withheld. Previous dispatches and tool
 transcripts have their own retention policies.
 
+### Use project decisions and handbook passages together
+
+An operator's constraint can qualify a general procedure. For example,
+a handbook may describe delivery retries while a local decision limits
+them to staging. Keep the two grants independent.
+
+```elixir
+{:ok, memory} = Lemieux.Memory.new(
+  directory: private_memory_dir,
+  scope: {:project, project_id},
+  access: :read_only
+)
+
+{:ok, harness} = Lemieux.Harness.assemble(Lemieux.Harness.new(), [
+  {Lemieux.Extensions.AgentMemory,
+   mode: :project, memory: memory, automatic_recall: true},
+  {LemieuxArcana, Keyword.put(grant, :retrieval, :automatic)}
+])
+```
+
+Use a private host-authorized directory and a project identifier for the
+local grant. This example enables both automatic lookups. Set each source's
+byte budget with the **combined** request size in mind. Inspect the
+`agent_memory.recall` and `knowledge` receipts separately with
+`Lemieux.Extensions.SourceMemory.delivered?/2`. The [integration test](test/coexistence_test.exs)
+shows how removing a handbook document during a retry preserves the current
+decision while withholding the withdrawn passage.
+
 ### Choose how passages are ranked
 
 | `:mode` | Default threshold | Work done |
