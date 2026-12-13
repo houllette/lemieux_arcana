@@ -31,6 +31,15 @@ defmodule LemieuxArcana.CLITest do
     assert {:error, _} = CLI.config(["serve", "ingest"], @env)
   end
 
+  test "the local reader can require all keyword terms" do
+    assert {:ok, %{keyword_fallback: true}} = CLI.config(["serve"], @env)
+    off = Map.put(@env, "LEMIEUX_ARCANA_KEYWORD_FALLBACK", "off")
+    assert {:ok, %{keyword_fallback: false}} = CLI.config(["serve"], off)
+
+    assert {:error, _} =
+             CLI.config(["serve"], Map.put(off, "LEMIEUX_ARCANA_KEYWORD_FALLBACK", "typo"))
+  end
+
   test "an optional threshold is bounded and parsed explicitly" do
     assert {:ok, %{threshold: 0.52}} =
              CLI.config(["serve"], Map.put(@env, "LEMIEUX_ARCANA_THRESHOLD", "0.52"))

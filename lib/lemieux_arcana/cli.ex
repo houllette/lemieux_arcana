@@ -21,6 +21,7 @@ defmodule LemieuxArcana.CLI do
   LEMIEUX_ARCANA_PORT defaults to 11434 on 127.0.0.1.
   LEMIEUX_ARCANA_MODE selects keyword (default), vector or hybrid search.
   LEMIEUX_ARCANA_THRESHOLD optionally sets the minimum score from 0 to 1.
+  LEMIEUX_ARCANA_KEYWORD_FALLBACK=off requires an all-term keyword match.
   """
 
   @doc "Start the isolated release host. All diagnostics go to stderr."
@@ -80,6 +81,7 @@ defmodule LemieuxArcana.CLI do
            env["LEMIEUX_ARCANA_COLLECTION"],
          true <- String.valid?(name) and String.trim(name) != "",
          {:ok, threshold} <- threshold(env["LEMIEUX_ARCANA_THRESHOLD"]),
+         {:ok, fallback} <- fallback(Map.get(env, "LEMIEUX_ARCANA_KEYWORD_FALLBACK", "on")),
          {:ok, repo} <- connection(env["LEMIEUX_ARCANA_DATABASE_URL"], operation),
          {:ok, embedder} <- encoder(operation, mode, env) do
       {:ok,
@@ -89,13 +91,18 @@ defmodule LemieuxArcana.CLI do
          embedder: embedder,
          collection: name,
          mode: mode,
-         threshold: threshold
+         threshold: threshold,
+         keyword_fallback: fallback
        }}
     else
       {:error, message} -> {:error, message}
       _ -> {:error, "invalid collection or search mode. See --help."}
     end
   end
+
+  defp fallback("on"), do: {:ok, true}
+  defp fallback("off"), do: {:ok, false}
+  defp fallback(_), do: {:error, "LEMIEUX_ARCANA_KEYWORD_FALLBACK must be on or off."}
 
   defp threshold(nil), do: {:ok, nil}
 
@@ -222,6 +229,7 @@ defmodule LemieuxArcana.CLI do
       repo: Repo,
       collections: [config.collection],
       mode: config.mode,
+      keyword_fallback: config.keyword_fallback,
       epoch: "local-v1",
       timeout_ms: 10_000,
       authorize: fn

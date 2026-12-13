@@ -7,7 +7,10 @@ defmodule LemieuxArcana do
   index changes), and an :authorize callback that returns :allow only for
   callers entitled to the entire corpus. This package starts no services.
 
-  The default :mode is :keyword. Choosing :hybrid or :vector permits
+  The default :mode is :keyword. A tool-only keyword lookup with no exact
+  match or score cutoff may retry with at least three distinct terms and
+  half the query covered. Use keyword_fallback: false to require all terms.
+  Choosing :hybrid or :vector permits
   Arcana's configured embedder to process queries. :threshold sets the
   minimum score for the chosen mode. The host owns document ingestion.
   A :reranker accepts an Arcana.Reranker module and options tuple or
@@ -25,10 +28,18 @@ defmodule LemieuxArcana do
   @impl true
   def init(opts) do
     {source, common} =
-      Keyword.split(opts, [:repo, :collections, :mode, :threshold, :reranker, :graph])
+      Keyword.split(opts, [
+        :repo,
+        :collections,
+        :mode,
+        :threshold,
+        :reranker,
+        :graph,
+        :keyword_fallback
+      ])
 
     with false <- Keyword.has_key?(common, :source) or Keyword.has_key?(common, :scope),
-         {:ok, backend} <- Source.new(source) do
+         {:ok, backend} <- Source.new(source, Keyword.get(common, :retrieval, :tool)) do
       Knowledge.init([source: {Source, backend}, scope: Source.scope(backend)] ++ common)
     else
       _ -> {:error, :invalid_arcana_configuration}
@@ -44,6 +55,7 @@ defmodule LemieuxArcana do
     |> Map.merge(%{
       "mode" => Atom.to_string(backend.mode),
       "collection_count" => length(backend.collections),
+      "keyword_fallback" => backend.keyword_fallback,
       "graph" => Atom.to_string(backend.graph),
       "reranking" => not is_nil(backend.reranker),
       "threshold" => backend.threshold

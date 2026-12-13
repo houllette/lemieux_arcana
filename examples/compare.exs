@@ -1,3 +1,5 @@
+Code.require_file("guides.exs", __DIR__)
+
 # Run only against the disposable local database described in the README.
 defmodule HandbookComparison do
   @moduledoc false
@@ -61,22 +63,18 @@ defmodule HandbookComparison do
     collection = "evaluation-" <> Ecto.UUID.generate()
 
     try do
-      cases =
-        for {name, text, literal, paraphrase} <- @sources do
-          id = insert(collection, name, text)
-          insert("foreign-" <> collection, name, "Out of scope. " <> text)
-          [{literal, id}, {paraphrase, id}]
-        end
+      {groups, controls, near} = questions(collection, System.argv())
 
-      questions = List.flatten(cases) ++ Enum.map(@controls, &{&1, nil})
+      for strategy <- [:strict_keyword, :keyword, :vector, :hybrid] do
+        mode = if strategy == :strict_keyword, do: :keyword, else: strategy
 
-      for mode <- [:keyword, :vector, :hybrid] do
         options = [
           repo: Repo,
           collections: [collection],
           authorize: fn _ -> :allow end,
           epoch: "v1",
           mode: mode,
+          keyword_fallback: strategy != :strict_keyword,
           timeout_ms: 10_000
         ]
 
@@ -86,26 +84,31 @@ defmodule HandbookComparison do
             else: options
 
         {:ok, state} = LemieuxArcana.init(options)
-        [search, fetch] = Knowledge.tools(state)
-        observations = Enum.map(questions, &measure(&1, search, fetch))
-        near = Enum.map(@near_misses, &measure({&1, nil}, search, fetch))
-        latencies = observations |> Enum.map(& &1.us) |> Enum.sort()
+        tools = Knowledge.tools(state)
+        matches = Enum.count(controls, &measure({&1, nil}, tools).returned)
+        near_matches = Enum.count(near, &measure({&1, nil}, tools).returned)
 
-        report = %{
-          mode: mode,
-          model: env["LEMIEUX_ARCANA_MODEL"],
-          threshold: LemieuxArcana.describe(state)["threshold"],
-          answerable: length(@sources) * 2,
-          controls: length(@controls),
-          top_one: Enum.count(observations, & &1.first),
-          hits_at_three: Enum.count(observations, & &1.found),
-          false_matches: Enum.count(observations, & &1.false_match),
-          near_misses: length(near),
-          near_miss_matches: Enum.count(near, & &1.false_match),
-          median_search_us: Enum.at(latencies, div(length(latencies) - 1, 2))
-        }
+        for {group, cases} <- groups do
+          results = Enum.map(cases, &measure(&1, tools))
+          latencies = results |> Enum.map(& &1.us) |> Enum.sort()
 
-        IO.puts(JSON.encode!(report))
+          report = %{
+            mode: strategy,
+            group: group,
+            model: env["LEMIEUX_ARCANA_MODEL"],
+            threshold: LemieuxArcana.describe(state)["threshold"],
+            answerable: length(cases),
+            controls: length(controls),
+            top_one: Enum.count(results, &(&1.position == 0)),
+            hits_at_three: Enum.count(results, &(not is_nil(&1.position))),
+            false_matches: matches,
+            near_misses: length(near),
+            near_miss_matches: near_matches,
+            median_search_us: Enum.at(latencies, div(length(latencies) - 1, 2))
+          }
+
+          IO.puts(JSON.encode!(report))
+        end
       end
 
       :ok
@@ -114,6 +117,25 @@ defmodule HandbookComparison do
     end
   end
 
+  defp questions(collection, []) do
+    cases =
+      for {name, text, literal, paraphrase} <- @sources do
+        id = insert(collection, name, text)
+        insert("foreign-" <> collection, name, "Out of scope. " <> text)
+        [{literal, id}, {paraphrase, id}]
+      end
+
+    {[handbook: List.flatten(cases)], @controls, @near_misses}
+  end
+
+  defp questions(collection, ["--guides"]) do
+    study = GuideQuestions.experiment()
+    for {name, text} <- study.sources, do: insert(collection, name, text)
+    {study.groups, study.controls, study.near}
+  end
+
+  defp questions(_, _), do: raise("Usage: mix run examples/compare.exs [--guides]")
+
   defp insert(collection, source_id, text) do
     {:ok, doc} =
       Arcana.ingest(text,
@@ -121,35 +143,37 @@ defmodule HandbookComparison do
         collection: collection,
         source_id: source_id,
         graph: false,
-        on_chunk_error: :abort
+        on_chunk_error: :abort,
+        size_unit: :characters,
+        chunk_size: 700,
+        chunk_overlap: 80,
+        max_chunk_chars: 2048
       )
 
     doc.id
   end
 
-  defp measure({query, expected}, search, fetch) do
+  defp measure({query, expected}, [search, fetch]) do
     {us, {:ok, %{"matches" => rows}}} =
       :timer.tc(fn ->
         Knowledge.call(search, %{"query" => query}, %{})
       end)
 
-    for row <- rows do
-      {:ok, %{"passage" => current}} =
-        Knowledge.call(fetch, Map.take(row, ["key", "revision"]), %{})
+    full =
+      for row <- rows do
+        {:ok, %{"passage" => current}} =
+          Knowledge.call(fetch, Map.take(row, ["key", "revision"]), %{})
 
-      true = current["revision"] == row["revision"]
-      false = String.contains?(current["excerpt"], "Out of scope.")
-    end
+        true = current["revision"] == row["revision"]
+        false = String.contains?(current["excerpt"], "Out of scope.")
+        current
+      end
 
-    ids = Enum.map(rows, & &1["document_id"])
-
-    %{
-      us: us,
-      first: expected != nil and List.first(ids) == expected,
-      found: expected in ids,
-      false_match: is_nil(expected) and rows != []
-    }
+    %{us: us, position: Enum.find_index(full, &hit?(&1, expected)), returned: rows != []}
   end
+
+  defp hit?(row, %Regex{} = expected), do: Regex.match?(expected, row["excerpt"])
+  defp hit?(row, id), do: row["document_id"] == id
 end
 
 HandbookComparison.run()

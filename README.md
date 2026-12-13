@@ -129,6 +129,7 @@ limit, up to four concurrent calls and cancellation. There is no HTTP listener.
 | `LEMIEUX_ARCANA_PORT` | Local embedding server on `127.0.0.1`, default `11434`. |
 | `LEMIEUX_ARCANA_MODE` | `keyword` by default. To enable `vector` or `hybrid` in lmx, set this and the matching model in the MCP server's `env`. |
 | `LEMIEUX_ARCANA_THRESHOLD` | Optional minimum score from 0 to 1. Calibrate per mode and corpus. |
+| `LEMIEUX_ARCANA_KEYWORD_FALLBACK` | `on` by default. Use `off` to require every keyword. |
 
 Switching models or preprocessing requires a fresh index, even for two
 models of the same width. Keep model revisions stable. The dimension check
@@ -221,6 +222,19 @@ transcripts have their own retention policies.
 | `:vector` | 0.5 | Arcana's configured embedder and pgvector. |
 | `:hybrid` | 0.25 | Equal weighting of keyword and vector scores. |
 
+**Keyword search** first asks Arcana to match every term. If no passage
+matches a longer question (four or more filtered words), the tool can make
+one extra query in the same collection scope. It requires at least three
+distinct terms and at least half of the question's terms in one chunk,
+using PostgreSQL's English dictionary. It ranks by the number of matches,
+then by text rank. A short query like `retry backoff` is still a useful
+way to narrow the search.
+
+The fallback works only in `:tool` mode with a zero threshold. It never
+relaxes automatic retrieval, an existing source filter or a failed lookup.
+Set `keyword_fallback: false` to require all terms or avoid the second
+scan for large collections.
+
 Scores measure relevance. Check that a passage actually supports the
 answer before citing it. In particular a close topic can still omit the
 requested detail. Query rewriting and ambient reranking are disabled.
@@ -300,6 +314,36 @@ when running the comparison to see how that cutoff affects **each** mode.
 The scores have different scales. These small experiments measure retrieval
 only. Evaluate answer support, abstention and access boundaries on separate
 examples from your own domain before enabling automatic retrieval.
+
+### Compare against the Lemieux guides
+
+Use the same disposable database and Nomic model. This command reads the
+four committed public manuals from the pinned Lemieux Git dependency and
+embeds their text. It ignores edits in the working tree.
+
+```sh
+MIX_ENV=prod mix run examples/compare.exs --guides
+```
+
+The [guide questions](examples/guides.exs) check for an answer marker in
+the full text of one of the three retrieved passages. Here are results from
+one run with 222 chunks. The first 10 questions informed the fallback
+cutoff. The 12 additional questions were written after that choice. The
+last column combines three unrelated and three same-topic questions with
+no answer in the collection.
+
+| Search | Short queries | Full questions | Additional questions | Unsupported queries with results |
+| --- | ---: | ---: | ---: | ---: |
+| All keywords required | 9/10 | 0/10 | 0/12 | 0/6 |
+| Default keyword | 9/10 | 6/10 | 9/12 | 0/6 |
+| Nomic vector | 9/10 | 7/10 | 9/12 | 5/6 |
+| Nomic hybrid | 10/10 | 7/10 | 12/12 | 5/6 |
+
+Median search latency on the additional questions was 8 ms for strict
+keywords, 17 ms for the default, 14 ms for vector and 24 ms for hybrid on
+that machine with a warm encoder. This excludes fetch and answer generation.
+A marker can appear without a complete answer. Inspect the passages and
+evaluate on your own documents before relying on these results.
 
 ## License
 

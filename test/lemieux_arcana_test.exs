@@ -27,6 +27,7 @@ defmodule LemieuxArcanaTest do
           [graph: true],
           [reranker: :implicit],
           [threshold: -1],
+          [keyword_fallback: :maybe],
           [source: :all],
           [scope: :all]
         ] do
@@ -76,6 +77,42 @@ defmodule LemieuxArcanaTest do
         assert {:error, :invalid_query} =
                  Knowledge.call(search, %{"query" => query, "collections" => [c.other]}, %{})
       end
+    end
+
+    test "explicit keyword search recovers a long question without expanding the corpus", c do
+      query = "Which webhook delivery policy uses retry jitter?"
+      ingest(c.other, "policy.md", "Private webhook delivery policy uses retry jitter.")
+      [search, fetch] = tools(c, [])
+      assert {:ok, %{"matches" => [match]}} = Knowledge.call(search, %{"query" => query}, %{})
+      assert match["document_id"] == c.allowed.id
+
+      assert {:ok, %{"passage" => passage}} =
+               Knowledge.call(fetch, Map.take(match, ["revision", "key"]), %{})
+
+      assert passage["excerpt"] == "Use retry jitter for delivery."
+
+      for opts <- [
+            [keyword_fallback: false],
+            [retrieval: :automatic],
+            [retrieval: :both],
+            [threshold: 0.1]
+          ] do
+        [strict, _] = tools(c, opts)
+        assert {:ok, %{"matches" => []}} = Knowledge.call(strict, %{"query" => query}, %{})
+      end
+
+      for weak <- [
+            "retry jitter costs in Europe",
+            "retry jitter delivery monthly pricing in Singapore dollars",
+            "retry retry retry retry retry monthly"
+          ] do
+        assert {:ok, %{"matches" => []}} = Knowledge.call(search, %{"query" => weak}, %{})
+      end
+
+      # Prefer an all-term match over the relaxed one, even with slots left.
+      full = ingest(c.team, "policy.md", "Our webhook delivery policy uses retry jitter.")
+      assert {:ok, %{"matches" => [exact]}} = Knowledge.call(search, %{"query" => query}, %{})
+      assert exact["document_id"] == full.id
     end
 
     test "a replacement or deletion invalidates earlier results", c do

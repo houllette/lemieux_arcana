@@ -55,6 +55,14 @@ defmodule LemieuxArcana.ConfigurationTest do
     refute_receive {:embedded, _, _}, 30
   end
 
+  test "an ambient source restriction is never relaxed by keyword fallback", c do
+    Application.put_env(:arcana, :search, source_id: "different-source")
+    {:ok, config} = LemieuxArcana.init(c.opts)
+    [tool, _] = Knowledge.tools(config)
+    query = %{"query" => "What is the queue retry jitter policy?"}
+    assert {:ok, %{"matches" => []}} = Knowledge.call(tool, query, %{})
+  end
+
   test "a host changing the configured encoder requires a fresh grant", c do
     {:ok, config} = LemieuxArcana.init([mode: :hybrid] ++ c.opts)
     [tool, _] = Knowledge.tools(config)
