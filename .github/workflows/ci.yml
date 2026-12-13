@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  integration:
+    name: PostgreSQL, pgvector and stdio
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      MIX_ENV: test
+      LEMIEUX_ARCANA_TEST_URL: postgres://postgres:integration@127.0.0.1:5432/lemieux_arcana_test
+      LEMIEUX_ARCANA_EXECUTABLE: ${{ github.workspace }}/_build/prod/rel/lemieux_arcana/bin/lemieux-arcana
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17@sha256:5b07d56d9dff59b4dcfa6bb385f1870c9c4a2f30389bab4444e8d361e0739061
+        ports:
+          - 5432:5432
+        env:
+          POSTGRES_PASSWORD: integration
+          POSTGRES_DB: lemieux_arcana_test
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
+        with:
+          version-file: .tool-versions
+          version-type: strict
+      - name: Check dependencies and formatting
+        run: |
+          mix deps.get --check-locked
+          mix deps.unlock --check-unused
+          mix hex.audit
+          mix format --check-formatted
+          shellcheck rel/overlays/bin/lemieux-arcana
+      - run: mix compile --warnings-as-errors
+      - name: Build the standalone MCP server
+        run: MIX_ENV=prod mix release --overwrite
+      - name: Exercise both the library and the packaged server
+        run: |
+          test -x "$LEMIEUX_ARCANA_EXECUTABLE"
+          mix test --warnings-as-errors

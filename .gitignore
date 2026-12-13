@@ -1,0 +1,10 @@
+/_build/
+/deps/
+/doc/
+/cover/
+/tmp/
+*.ez
+*.tar
+erl_crash.dump
+.env*
+.DS_Store

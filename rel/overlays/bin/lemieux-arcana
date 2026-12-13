@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+export RELEASE_DISTRIBUTION=none
+exec "$here/lemieux_arcana" eval 'LemieuxArcana.CLI.main(System.argv())' "$@"

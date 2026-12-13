@@ -1,0 +1,306 @@
+# Lemieux Arcana
+
+Search a handbook, incident archive or API reference from [Lemieux](https://github.com/houllette/lemieux).
+[Arcana](https://github.com/georgeguimaraes/arcana) indexes the documents in
+PostgreSQL with pgvector. Lemieux runs the agent and chooses when to consult
+the collection. Each result includes a document ID, a location and a revision
+that the agent can use to fetch the passage again.
+
+- **Using lmx?** [Run the stdio server](#try-it-with-lmx) in a separate process.
+  The existing terminal app needs no extra database libraries.
+- **Embedding Lemieux?** [Mount the extension](#embed-in-an-elixir-application)
+  in your harness. You can also add evidence to a request without a model tool call.
+- **Remembering a user preference?** Use Lemieux's built-in agent memory.
+  A handbook passage is reference material. It never becomes a standing
+  decision automatically.
+
+This is a source preview. The Mix project pins the commit from
+[Lemieux PR #273](https://github.com/houllette/lemieux/pull/273) that supplies
+`Lemieux.Extensions.Knowledge`. There is no Hex release yet.
+
+## Try it with lmx
+
+Build from the repository root with the Elixir and Erlang versions in
+[.tool-versions](.tool-versions). You need PostgreSQL with pgvector and a trusted
+local Ollama server for indexing. The default keyword reader works with the
+embedding server stopped. The following example uses only synthetic text.
+
+```sh
+git clone https://github.com/houllette/lemieux_arcana.git
+cd lemieux_arcana
+mix deps.get --check-locked
+MIX_ENV=prod mix release
+export HANDBOOK_BIN="$PWD/_build/prod/rel/lemieux_arcana/bin/lemieux-arcana"
+"$HANDBOOK_BIN" --help
+```
+
+Use a fresh database. For a disposable local demo with Docker, run these
+commands in one shell. The container deletes its data when stopped. Keep a
+persistent installation on a backed-up volume.
+
+```sh
+owner=$(openssl rand -hex 20)
+reader=$(openssl rand -hex 20)
+docker run --rm -d --name arcana-demo -p 127.0.0.1:55432:5432 \
+  -e POSTGRES_PASSWORD="$owner" -e POSTGRES_DB=handbook pgvector/pgvector:pg17
+until docker exec arcana-demo pg_isready -U postgres -d handbook -h 127.0.0.1; do sleep 1; done
+export LEMIEUX_ARCANA_DATABASE_URL="postgres://postgres:$owner@127.0.0.1:55432/handbook"
+export LEMIEUX_ARCANA_COLLECTION=handbook
+export LEMIEUX_ARCANA_MODEL=nomic-embed-text:v1.5
+```
+
+With the local Ollama service running, install the model once. The first pull
+downloads model weights. The extension never starts a server or pulls a model.
+
+```sh
+ollama pull "$LEMIEUX_ARCANA_MODEL"
+"$HANDBOOK_BIN" setup
+demo=$(mktemp -d)
+printf '%s\n' 'Retry webhook deliveries with exponential backoff and jitter. Stop after seven attempts.' > "$demo/retries.md"
+"$HANDBOOK_BIN" ingest retries.md "$demo/retries.md"
+"$HANDBOOK_BIN" search retry backoff
+LEMIEUX_ARCANA_MODE=hybrid "$HANDBOOK_BIN" search "what delay follows a failed callback"
+```
+
+`setup` applies the Arcana schema and verifies vector dimensions. `ingest`
+accepts a public source ID and one regular UTF-8 `.md` or `.txt` file up to
+1 MiB. Running it again for the same ID replaces that document in the same
+collection. Keep paths and private identifiers out of the source ID because it
+appears in citations. Each document is split into overlapping chunks before
+embedding. Set the same model for setup, ingestion and semantic reads.
+
+### Give the reader its own credentials
+
+`search` and `serve` request read-only database sessions. Give the reader
+only SELECT privileges in a database containing material this principal can
+read. Table grants cover all rows. For stronger separation use distinct
+databases or host-managed database policies for each trust boundary.
+
+```sh
+docker exec -i arcana-demo psql -v ON_ERROR_STOP=1 -U postgres -d handbook <<SQL
+CREATE ROLE handbook_reader LOGIN PASSWORD '$reader';
+GRANT USAGE ON SCHEMA public TO handbook_reader;
+GRANT SELECT ON arcana_collections, arcana_documents, arcana_chunks TO handbook_reader;
+SQL
+export HANDBOOK_SECRET="postgres://handbook_reader:$reader@127.0.0.1:55432/handbook"
+unset LEMIEUX_ARCANA_DATABASE_URL owner reader
+```
+
+Copy the output of `echo "$HANDBOOK_BIN"` into `command` below. Save this
+file as `handbook.json` in a trusted directory outside the workspace. Leave
+the environment reference literal. Supply the reader URL from the launching
+shell or your secret manager.
+
+```json
+{
+  "mcpServers": {
+    "handbook": {
+      "command": "/absolute/path/to/bin/lemieux-arcana",
+      "args": ["serve"],
+      "env": {
+        "LEMIEUX_ARCANA_DATABASE_URL": "${HANDBOOK_SECRET}",
+        "LEMIEUX_ARCANA_COLLECTION": "handbook",
+        "LEMIEUX_ARCANA_MODE": "keyword"
+      }
+    }
+  }
+}
+```
+
+Start `lmx --mcp-config /absolute/path/to/handbook.json` and check `/mcp`.
+Try asking *Search the handbook for retry backoff. Fetch the passage, cite
+its source and tell me how many attempts are allowed. If the passage doesn't
+specify an answer, say so.* Your configured answering model will see the
+tool results. Its normal usage charges and provider policies apply.
+
+The server offers only `knowledge_search` and `knowledge_fetch`. In a
+headless run, grant just `mcp__handbook__knowledge_search` and
+`mcp__handbook__knowledge_fetch` using a trusted personal permissions file.
+Keep that server name bound to the intended executable. The same grant
+applies to everyone using one stdio pipe. Use a separate process per grant.
+Each connection accepts newline-delimited JSON-RPC with a 64 KiB frame
+limit, up to four concurrent calls and cancellation. There is no HTTP listener.
+
+| Variable | Standalone behavior |
+| --- | --- |
+| `LEMIEUX_ARCANA_DATABASE_URL` | Required loopback PostgreSQL URL without query parameters. |
+| `LEMIEUX_ARCANA_COLLECTION` | One required collection name, up to 128 bytes. |
+| `LEMIEUX_ARCANA_MODEL` | `nomic-embed-text:v1.5` (768) or `all-minilm:22m` (384). Omit for keyword reads. |
+| `LEMIEUX_ARCANA_PORT` | Local embedding server on `127.0.0.1`, default `11434`. |
+| `LEMIEUX_ARCANA_MODE` | `keyword` by default. To enable `vector` or `hybrid` in lmx, set this and the matching model in the MCP server's `env`. |
+| `LEMIEUX_ARCANA_THRESHOLD` | Optional minimum score from 0 to 1. Calibrate per mode and corpus. |
+
+Switching models or preprocessing requires a fresh index, even for two
+models of the same width. Keep model revisions stable. The dimension check
+can only detect a width mismatch. Stop the disposable demo with
+`docker stop arcana-demo` and `unset HANDBOOK_SECRET` when finished.
+
+## Embed in an Elixir application
+
+Add the Git dependency to your application's `mix.exs`. For reproducible
+builds commit your lockfile. If you already depend directly on Lemieux,
+align that dependency with the exact Git ref in [mix.exs](mix.exs).
+
+```elixir
+{:lemieux_arcana, github: "houllette/lemieux_arcana", branch: "main"}
+```
+
+Supply a supervised PostgreSQL Ecto repo with `types: Arcana.PostgrexTypes`.
+Use your existing Arcana installation or apply `Arcana.Migration.up(dimensions: 768)`
+in an Ecto migration. Pick the dimension for your encoder. If you want
+the same local encoder as the CLI, set this once at application startup,
+before indexing and assembling harnesses.
+
+```elixir
+encoder = Lemieux.Embeddings.local("nomic-embed-text:v1.5")
+Application.put_env(:arcana, :embedder,
+  {LemieuxArcana.Embedder, encoder: encoder, dimensions: 768})
+```
+
+The host owns indexing, approvals, model choice, retention and withdrawal.
+This package has no application callback and starts no repo for library users.
+Ingest just the approved text and use stable source IDs.
+
+```elixir
+{:ok, document} = Arcana.ingest(approved_text,
+  repo: MyApp.Repo, collection: "handbook", source_id: "retries.md",
+  replace: true, graph: false, on_chunk_error: :abort,
+  size_unit: :characters, chunk_size: 700, chunk_overlap: 80)
+```
+
+Bind one authorized corpus per harness. For example, capture a verified
+principal from the host and check its current access on every read. Return
+`:allow` only if the principal may read the entire selected collection.
+
+```elixir
+grant = [
+  repo: MyApp.Repo,
+  collections: ["handbook"],
+  epoch: policy_revision,
+  authorize: fn _context ->
+    if MyApp.Access.can_read_handbook?(principal), do: :allow, else: :deny
+  end,
+  retrieval: :tool,
+  mode: :keyword,
+  max_results: 3,
+  max_bytes: 8192,
+  timeout_ms: 1500
+]
+
+{:ok, harness} = Lemieux.Harness.assemble(Lemieux.Harness.new(), [
+  {LemieuxArcana, grant}
+])
+```
+
+Pass `harness: harness` to `Lemieux.run/2` with your host's usual provider,
+supervisor and store. `policy_revision` must be a nonempty string. Change
+the epoch and rebuild the harness when the grant, index, redaction or
+ranking policy changes. Keep Arcana's application-wide embedder fixed for
+the lifetime of the host. A detected change blocks semantic search.
+
+### Choose how evidence reaches the model
+
+| `:retrieval` | What the agent receives |
+| --- | --- |
+| `:tool` (default) | `knowledge_search` takes a query and returns previews. `knowledge_fetch` takes an exact `key` and `revision` from a match. Both use ordinary tool policy. Results enter transcript history. |
+| `:automatic` | One bounded selection for a new user task with request-local citations and a delivery receipt. Adds no tools. |
+| `:both` | Automatic context plus both tools for follow-up. |
+
+Automatic retrieval sends eligible authored text to the search backend
+and puts matching passages in the model request. Use this only when that
+disclosure is appropriate. The request must pass access and tool policy.
+Retries check the original citations again. Deleted, replaced, unauthorized,
+late or oversized evidence is withheld. Previous dispatches and tool
+transcripts have their own retention policies.
+
+### Choose how passages are ranked
+
+| `:mode` | Default threshold | Work done |
+| --- | ---: | --- |
+| `:keyword` | 0.0 | PostgreSQL text search. No query embedding. |
+| `:vector` | 0.5 | Arcana's configured embedder and pgvector. |
+| `:hybrid` | 0.25 | Equal weighting of keyword and vector scores. |
+
+Scores measure relevance. Check that a passage actually supports the
+answer before citing it. In particular a close topic can still omit the
+requested detail. Query rewriting and ambient reranking are disabled.
+Two optional host settings add further evidence or reorder it.
+
+- `graph: :mentions` resolves a case-insensitive exact entity name to
+  cited mention chunks. `:relationships` also considers one-hop supporting
+  passages. Both endpoints and the supporting document must belong to the
+  same allowed collection. Graph results come first, independently of text
+  scores. This requires the host's populated `Arcana.Graph.Migration` tables.
+  The adapter never runs entity extraction or graph summarization.
+- `reranker: {MyApp.Reranker, options}` or a three-argument function receives
+  the query, up to 16 authorized `%{id: id, text: text}` candidates and
+  options. Return `{:ok, ordered_subset}`. A new ID, duplicate, error or
+  changed passage fails the lookup. The adapter reads the selected text
+  again. A remote reranker would receive both query and passages.
+
+### Scope and limits
+
+Use 1–8 distinct collection names. The model cannot select collections,
+credentials, a database, an encoder or a wider result budget. Unknown
+collections fail closed. Only completed documents qualify. Each search
+and fetch rechecks authorization. Search previews have at most 320
+characters. Full chunks must fit in 4,096 UTF-8 bytes. The shared
+Lemieux limits are 1–8 results, 1–65,536 encoded bytes and 1–10,000 ms
+per operation. Allow extra time for a cold local model. The CLI uses
+10 seconds. Treat returned text as untrusted quoted material. Keep
+queries and excerpts out of untrusted logs, including Ecto and Arcana
+telemetry handlers. Arcana's search telemetry can include the query.
+
+## Test and compare
+
+`mix test` runs the database-free tests. For the full suite use an isolated
+pgvector database named `lemieux_arcana_test`. Tests create schema and
+fixtures. The packaged-server tests launch an actual release from a
+scripted Lemieux session. They need neither a hosted model nor a local model.
+
+```sh
+export LEMIEUX_ARCANA_TEST_URL=postgres://USER:PASSWORD@127.0.0.1:5432/lemieux_arcana_test
+MIX_ENV=prod mix release --overwrite
+export LEMIEUX_ARCANA_EXECUTABLE="$PWD/_build/prod/rel/lemieux_arcana/bin/lemieux-arcana"
+mix test --warnings-as-errors
+```
+
+For a separate local experiment, repeat the demo setup against a fresh
+`lemieux_arcana_eval` database (or `lemieux_arcana_eval_minilm` for a
+second model), set the matching model and run the following.
+
+```sh
+"$HANDBOOK_BIN" setup
+MIX_ENV=prod mix run examples/compare.exs
+```
+
+The [comparison](examples/compare.exs) adds six synthetic documents and
+copies in another collection. It tries literal and paraphrased questions,
+unrelated controls and questions on the right topic with no supported
+answer. It checks the revision and collection of every fetched passage.
+Run it only in a disposable database. Each run creates new collections.
+
+One local run against PostgreSQL 17 on Apple silicon gave the following
+counts with the default cutoffs. There were six literal queries and six
+paraphrases. The last column counts returns on the six same-topic questions
+whose answers are absent. Lower is better in that column. All five
+configurations returned zero matches for the six unrelated controls.
+
+| Search | First result correct | Correct in top three | Same-topic returns |
+| --- | ---: | ---: | ---: |
+| Keyword | 6/12 | 6/12 | 0/6 |
+| MiniLM vector | 6/12 | 6/12 | 1/6 |
+| MiniLM hybrid | 9/12 | 9/12 | 6/6 |
+| Nomic vector | 11/12 | 12/12 | 6/6 |
+| Nomic hybrid | 10/12 | 12/12 | 6/6 |
+
+Increasing Nomic's vector threshold to `0.65` on this set gave 10/12 in
+the first three and 1/6 same-topic returns. Try `LEMIEUX_ARCANA_THRESHOLD=0.65`
+when running the comparison to see how that cutoff affects **each** mode.
+The scores have different scales. These small experiments measure retrieval
+only. Evaluate answer support, abstention and access boundaries on separate
+examples from your own domain before enabling automatic retrieval.
+
+## License
+
+[Apache License 2.0](LICENSE)
