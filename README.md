@@ -18,7 +18,7 @@ that the agent can use to fetch the passage again.
   decision automatically.
 
 This extension is a source preview. Its server and in-process adapter use
-the commit from [Lemieux PR #273](https://github.com/houllette/lemieux/pull/273)
+the [merged Lemieux commit](https://github.com/houllette/lemieux/commit/8ec304f9fb77a15f38196ccab044768e859d05d2)
 that supplies `Lemieux.Extensions.Knowledge`. The released 1.4.0 clients
 use their built-in MCP support to call that server. Only the in-process
 adapter can add cited passages automatically before model dispatch.
@@ -192,7 +192,7 @@ No answering model is called.
 
 ## Embed in an Elixir application
 
-For the in-process path, use the revision of Lemieux from PR #273.
+For the in-process path, use the merged revision of Lemieux pinned in `mix.exs`.
 A 1.4.0 Hex override lacks the required API. Use the
 [stdio client](#use-the-released-lemieux-140-library) to stay on 1.4.0.
 

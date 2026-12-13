@@ -14,7 +14,7 @@ defmodule LemieuxArcana.MixProject do
       ],
       elixirc_paths: if(Mix.env() == :test, do: ["lib", "test/support"], else: ["lib"]),
       deps: [
-        {:lemieux, github: "houllette/lemieux", ref: "0ca6c580bd879f57b7f2c3a6a16cee8aa0d1dcd9"},
+        {:lemieux, github: "houllette/lemieux", ref: "8ec304f9fb77a15f38196ccab044768e859d05d2"},
         {:arcana, "~> 4.0.3"},
         {:ecto_sql, "~> 3.12"},
         {:postgrex, "~> 0.19"}
